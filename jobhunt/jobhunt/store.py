@@ -75,8 +75,9 @@ class Store:
             if self.db.execute("SELECT 1 FROM jobs WHERE id = ?", (job.id,)).fetchone():
                 sets = ", ".join(f"{f} = :{f}" for f in JOB_FIELDS)
                 self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", row)
-            elif self.db.execute("SELECT 1 FROM jobs WHERE source = ? AND company = ? AND lower(title) = lower(?)",
-                                 (job.source, job.company, job.title)).fetchone():
+            elif job.source != "link" and self.db.execute(
+                    "SELECT 1 FROM jobs WHERE source = ? AND company = ? AND lower(title) = lower(?)",
+                    (job.source, job.company, job.title)).fetchone():
                 duplicates += 1
             else:
                 cols = ("id",) + JOB_FIELDS + ("fetched_at",)
@@ -84,6 +85,14 @@ class Store:
                 added += 1
         self.db.commit()
         return added, duplicates
+
+    def add_link(self, job: Job, score: int | None = None, verdict: str = "Added by you from a link."):
+        """Track a job given by its link and put it in the apply queue, unless it is already further along."""
+        self.add_jobs([job])
+        self.db.execute("UPDATE jobs SET status = 'scored', score = ?, verdict = ? WHERE id = ? AND status = 'new'",
+                        (score, verdict, job.id))
+        self.db.commit()
+        return self.db.execute("SELECT * FROM jobs WHERE id = ?", (job.id,)).fetchone()
 
     def by_status(self, *statuses: str) -> list[sqlite3.Row]:
         marks = ", ".join("?" * len(statuses))

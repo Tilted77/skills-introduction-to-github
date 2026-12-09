@@ -96,6 +96,18 @@ fields it left for you in orange. Finish the form, press Submit, then answer in 
 
 `python -m jobhunt menu` offers the same steps as a numbered menu.
 
+### A job you found yourself
+
+For a job on an employer's own site (found on Indeed, LinkedIn or anywhere else), give the tool its link:
+
+```bash
+python -m jobhunt link https://careers.example.com/jobs/12345
+```
+
+It opens the page in the same browser. Sign in if the site asks, open the application form, then press
+`f` in the terminal to fill the page, and again on each new page. The job is added to your tracker and the
+answers you give are remembered like any other. The tool does not apply on Indeed or LinkedIn themselves.
+
 Other commands:
 
 ```bash

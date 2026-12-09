@@ -184,7 +184,8 @@ def write_materials(row, result: dict) -> Path:
 def cmd_tailor(args) -> None:
     settings = config.load_settings()
     db = store()
-    rows = db.by_status("scored")[: args.limit]
+    # A job added from a link has no posting text to write from.
+    rows = [r for r in db.by_status("scored") if r["description"].strip()][: args.limit]
     if not rows:
         print("No scored jobs waiting for drafts. Run `python -m jobhunt score` first.")
         return
@@ -307,6 +308,7 @@ def cmd_answers(args, ask=input) -> None:
 
 MENU = [
     ("Apply: open the next applications in a browser (you check each one and press Submit)", ["apply"]),
+    ("Apply to one job from its link (any employer's own site)", ["link"]),
     ("Find new jobs (Workday employers can take several minutes)", ["fetch"]),
     ("Score new jobs against my resume (needs an API key)", ["score"]),
     ("Draft cover letters for the best matches (needs an API key)", ["tailor"]),
@@ -342,12 +344,44 @@ def cmd_menu(args, ask=input) -> None:
         main(MENU[int(choice) - 1][1])
 
 
-def cmd_apply(args, ask=input) -> None:
-    from .apply import run_session
+def first_time_questions(args, ask) -> None:
     if not Answers(ROOT).reviewed:
         print("Before your first application: a few standard questions, asked once.\n")
         cmd_answers(args, ask)
         print()
+
+
+def cmd_link(args, ask=input) -> None:
+    """Apply to a job on any employer's site: open its link, fill what can be filled, remember your answers."""
+    from .apply import run_session
+    url = (args.url or ask("Paste the link to the job and press Enter: ")).strip()
+    try:
+        job = sources.link_job(url)
+    except ValueError:
+        raise ConfigError("That is not a web link. It should start with https://") from None
+    # Drafts prepared for this exact link (in the chat, say) sit in a folder named after it.
+    folder = ROOT / "data" / "materials" / re.sub(r"[^A-Za-z0-9.-]+", "_", job.id)
+    drafted, score, verdict = None, None, "Added by you from a link."
+    try:
+        drafted = json.loads((folder / "application.json").read_text(encoding="utf-8"))
+        known = drafted.get("job", {})
+        job = sources.link_job(url, known.get("title", ""), known.get("company", ""), known.get("location", ""))
+        score, verdict = drafted.get("score"), drafted.get("verdict", verdict)
+    except (OSError, ValueError):
+        title = ask("What is the job title? (press Enter to skip): ").strip()
+        job = sources.link_job(url, title)
+    db = store()
+    row = db.add_link(job, score, verdict)
+    if drafted and row["status"] == "scored":
+        db.set_drafted(job.id, folder.relative_to(ROOT))
+        row = db.find(job.id)[0]
+    first_time_questions(args, ask)
+    run_session(db, config.load_settings(), config.load_profile(), ask=ask, only=[row])
+
+
+def cmd_apply(args, ask=input) -> None:
+    from .apply import run_session
+    first_time_questions(args, ask)
     run_session(store(), config.load_settings(), config.load_profile(), limit=args.limit)
 
 
@@ -377,6 +411,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("skip", cmd_skip, "drop a job from the queue").add_argument("job")
     add("apply", cmd_apply, "open each drafted job, prefill the form, and wait for you to submit").add_argument(
         "--limit", type=int, default=None)
+    add("link", cmd_link, "apply to a job on any employer's site, given its link").add_argument("url", nargs="?")
     add("export", cmd_export, "write the tracker to data/tracker.csv")
     add("key", cmd_key, "save your Claude API key on this computer")
     add("answers", cmd_answers, "answer the standard application questions once, to be filled in on later forms")

@@ -11,6 +11,8 @@ from .prefill import FORM_JS, WATCH_JS, answers_worth_keeping, open_form, prefil
 from .store import Store
 
 PROMPT = "[a] I submitted it   [f] fill this page   [s] skip this job   [l] leave for later   [q] quit  > "
+LINK_HINT = ("  This is a site the tool does not know. Sign in or create an account if it asks, open the\n"
+             "  application form, then press f here to fill the page. Press f again on each new page.")
 WORKDAY_HINT = ("  Workday: press Apply, sign in or create your account for this employer, and when the form\n"
                 "  appears press f here to fill it. Press f again on each new page of the form.")
 
@@ -45,6 +47,11 @@ def remember_answers(browser, watched: dict, answers: Answers, profile: Profile)
 
 
 def fill_and_report(page, profile: Profile, letter: str, letter_file: Path | None, answers: Answers | None = None) -> None:
+    try:  # a form that is still loading redraws itself and loses what was typed
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    page.wait_for_timeout(500)
     report = prefill(page, profile, letter, letter_file, answers)
     print("  Filled: " + (", ".join(report.filled) or "nothing recognised on this page"))
     if report.needs_you:
@@ -53,10 +60,12 @@ def fill_and_report(page, profile: Profile, letter: str, letter_file: Path | Non
         print(f"  Plus {report.choice_questions} checkbox or multiple-choice question(s).")
 
 
-def run_session(store: Store, settings: Settings, profile: Profile, limit: int | None = None, ask=input) -> None:
+def run_session(store: Store, settings: Settings, profile: Profile, limit: int | None = None, ask=input,
+                only: list | None = None) -> None:
+    """Work through the apply queue, or just the jobs in `only`."""
     if not profile.resume_pdf or not profile.resume_pdf.exists():
         raise ConfigError("profile.toml: resume_pdf must point to your resume file so it can be attached.")
-    queue = store.by_status("drafted") + store.by_status("scored")
+    queue = only if only is not None else store.by_status("drafted") + store.by_status("scored")
     room = settings.daily_limit - store.applied_today()
     if room <= 0:
         print(f"You have reached today's limit of {settings.daily_limit} applications ([apply] daily_limit in config.toml).")
@@ -95,16 +104,16 @@ def run_session(store: Store, settings: Settings, profile: Profile, limit: int |
             watched.clear()
             letter, letter_file, checks = load_drafts(row)
             print(f"[{i}/{len(queue)}] {row['title']} at {row['company_name']}  ({row['location']})")
-            print(f"  Score {row['score']}: {row['verdict']}")
+            print(f"  Score {row['score']}: {row['verdict']}" if row["score"] is not None else f"  {row['verdict']}")
             for check in checks:
                 print(f"  Check: {check}")
             if row["materials_dir"]:
                 print(f"  Drafts: {ROOT / row['materials_dir'] / 'summary.md'}")
             page = browser.new_page()
             try:
-                if row["source"] == "workday":
+                if row["source"] in ("workday", "link"):
                     page.goto(row["apply_url"], wait_until="domcontentloaded", timeout=60000)
-                    print(WORKDAY_HINT)
+                    print(WORKDAY_HINT if row["source"] == "workday" else LINK_HINT)
                 else:
                     open_form(page, row["apply_url"])
                     fill_and_report(page, profile, letter, letter_file, answers)

@@ -249,6 +249,26 @@ class Tracker(unittest.TestCase):
         self.assertEqual(self.store.workday_progress("titles-v1")[1], {})
         self.assertEqual(self.store.workday_progress("titles-v2"), ({}, {}))
 
+    def test_a_job_added_from_a_link_goes_straight_to_the_apply_queue(self):
+        url = "https://www.example-careers.com/profile/job_details/12345/?ref=email"
+        job = sources.link_job(url, "Community Engagement Manager", "Example")
+        self.assertEqual(job.id, "link:www.example-careers.com:12345")
+        self.assertEqual(sources.link_job("https://www.example-careers.com/jobs/12345").id, job.id)  # same posting
+        self.assertEqual(sources.link_job("https://acme.org/careers/outreach-lead/").id, "link:acme.org:careers-outreach-lead")
+        self.assertEqual((job.apply_url, job.company_name), (url, "Example"))
+        self.assertEqual(sources.link_job(url).title, "Job at example-careers.com")
+        for bad in ("www.example.com/job", "not a link", ""):
+            with self.assertRaises(ValueError):
+                sources.link_job(bad)
+        row = self.store.add_link(job, 70, "Local and a stretch.")
+        self.assertEqual((row["status"], row["score"], row["verdict"]), ("scored", 70, "Local and a stretch."))
+        # A second job at the same site with the same title is a different job, not a repeat.
+        other = sources.link_job(url.replace("12345", "67890"), "Community Engagement Manager", "Example")
+        self.assertEqual(self.store.add_link(other)["status"], "scored")
+        # Adding the link again does not push an applied job back into the queue.
+        self.store.set_applied(job.id)
+        self.assertEqual(self.store.add_link(job)["status"], "applied")
+
     def test_low_score_is_skipped_and_applied_counts_today(self):
         self.store.add_jobs(self.jobs)
         self.assertEqual(self.store.set_score(self.jobs[1].id, 40, "weak", {}, min_score=70), "skipped")
@@ -467,15 +487,15 @@ class MenuAndKey(unittest.TestCase):
         from jobhunt import cli
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        answers = iter(["9", "abc", "5", "6", "0"])
+        answers = iter(["99", "abc", "6", "7", "0"])
         with mock.patch.object(cli, "ROOT", Path(tmp.name)), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.store().add_jobs(sources.parse_greenhouse("stripe", GREENHOUSE))
             cli.cmd_menu(None, ask=lambda prompt: next(answers))
         text = out.getvalue()
         self.assertEqual(text.count("Please type one of the numbers shown."), 2)
         self.assertIn("New, not scored yet: 1", text)
-        self.assertIn("Backend Engineer", text)                       # 5: the list
-        self.assertTrue((Path(tmp.name) / "data" / "tracker.csv").exists())  # 6: the spreadsheet
+        self.assertIn("Backend Engineer", text)                       # 6: the list
+        self.assertTrue((Path(tmp.name) / "data" / "tracker.csv").exists())  # 7: the spreadsheet
 
 
 class Installer(unittest.TestCase):

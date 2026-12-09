@@ -310,6 +310,21 @@ def fetch_company(source: str, token: str, search: Search | None = None,
     return Fetched(total=len(jobs), jobs=jobs)
 
 
+def link_job(url: str, title: str = "", company: str = "", location: str = "") -> Job:
+    """A job you found yourself, on any employer's site, known only by its link."""
+    parts = urllib.parse.urlsplit(url.strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError(url)
+    host = parts.netloc.lower()
+    # The posting's number identifies it however the link is decorated (tracking codes, a trailing slash,
+    # a different page of the same site); without a number, the path does.
+    numbers = re.findall(r"\d{5,}", f"{parts.path} {parts.query}")
+    name = max(numbers, key=len) if numbers else re.sub(r"[^A-Za-z0-9]+", "-", parts.path).strip("-")[:80] or "job"
+    return Job(id=f"link:{host}:{name}", source="link", company=host, company_name=company or host.removeprefix("www."),
+               title=title.strip() or f"Job at {host.removeprefix('www.')}", location=location, remote=False,
+               url=url.strip(), apply_url=url.strip(), description="", posted_at="")
+
+
 def matches(job: Job, search: Search, today: datetime | None = None) -> bool:
     if not title_matches(job.title, search):
         return False
